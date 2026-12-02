@@ -1,0 +1,137 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b5ed7"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><title>Supermarket Inventory Pro</title>
+<style>
+:root{--b:#0b5ed7;--g:#1a9b4b;--bg:#f4f7fb;--t:#16202e;--c:#fff;--l:#d5dce6}
+@media(prefers-color-scheme:dark){:root{--bg:#10151c;--t:#e8edf3;--c:#1a222d;--l:#2d3846}}
+*{box-sizing:border-box}body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--b);color:#fff;padding:10px 12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px;background:var(--c);border-bottom:1px solid var(--l)}nav button{white-space:nowrap}
+main{padding:12px;max-width:900px;margin:auto}
+button{font:inherit;padding:12px 14px;border-radius:10px;border:1px solid var(--l);background:var(--c);color:var(--t);margin:3px 0}
+button.b,nav button.on{background:var(--g);color:#fff;border-color:var(--g)}
+input,select{font:inherit;width:100%;padding:12px;border:1px solid var(--l);border-radius:10px;background:var(--c);color:var(--t);margin:3px 0}
+label{display:block;font-size:14px}.row{display:flex;gap:8px;align-items:end}.row>*{flex:1}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.c,.card{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:12px;margin:6px 0}.c b{display:block;font-size:22px;color:var(--b)}
+.sc{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--l);text-align:left;font-size:14px}
+.mut{opacity:.7}.tag{background:var(--g);color:#fff;border-radius:6px;padding:2px 6px;font-size:12px}
+.ov{position:fixed;inset:0;background:#000;z-index:9;display:flex;flex-direction:column}.ov video{flex:1;width:100%;object-fit:cover}
+.auth{max-width:380px;margin:8vh auto}
+@media print{header,nav,.np{display:none!important}}
+</style></head><body><div id="app"></div><datalist id="dl"></datalist>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const N=n=>(meta?.cur||'₦')+(+n||0).toLocaleString('en-NG',{maximumFractionDigits:2}),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const STORES=['users','products','suppliers','deliveries','moves','counts','sales','audit','meta'];
+const DEPT=['Wines & Spirits','Soft Drinks','Water','Food & Groceries','Dairy','Toiletries','Cosmetics','Household','Frozen Foods','Vegetables','Fruits','Meat & Fish','Bakery','Electronics','Other'],UNITS=['pcs','bottle','pack','carton','box','kg'];
+let db,U=null,P=[],view='home',meta=null,SC=()=>{},stream,timer;
+const dbo=()=>new Promise((ok,no)=>{const q=indexedDB.open('sip_v1',1);q.onupgradeneeded=()=>STORES.forEach(s=>q.result.createObjectStore(s,{keyPath:'id'}));q.onsuccess=()=>{db=q.result;ok()};q.onerror=()=>no(q.error)});
+const all=s=>new Promise((ok,no)=>{const r=db.transaction(s).objectStore(s).getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const save=ops=>new Promise((ok,no)=>{const t=db.transaction([...new Set(ops.map(o=>o[0]))],'readwrite');ops.forEach(([s,o])=>t.objectStore(s).put(o));t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});
+const log=(a,d)=>save([['audit',{id:uid(),ts:Date.now(),user:U?.name||'-',a,d}]]);
+const lv=()=>({owner:1,manager:2,cashier:3})[U.role],byBC=c=>P.find(p=>p.bc===c);
+const tbl=(h,r)=>r.length?`<div class="sc"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.map(x=>`<tr>${x.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p class="mut">Nothing here yet.</p>';
+async function hash(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},k,256))))}
+async function mkUser(n,pw,role){const salt=crypto.getRandomValues(new Uint8Array(16));return{id:uid(),name:n,role,salt:[...salt],hash:await hash(pw,salt)}}
+async function boot(){await dbo();meta=(await all('meta')).find(m=>m.id==='cfg')||null;P=await all('products');meta?login():setup()}
+const auth=h=>$('#app').innerHTML=`<div class="auth card"><h2>🛒 Supermarket Inventory Pro</h2><p class="mut">Scan • Track • Sell • Grow</p>${h}</div>`;
+function setup(){auth(`<p>Create the Owner account to begin.</p><input id="a0" placeholder="Store name"><input id="a1" placeholder="Username"><input id="a2" type="password" placeholder="Password (min 6 characters)"><input id="a3" type="password" placeholder="Confirm password"><button class="b" onclick="mk()">Create account</button>`)}
+async function mk(){const st=$('#a0').value.trim(),n=$('#a1').value.trim(),p=$('#a2').value;
+ if(!st||!n||p.length<6)return alert('Enter store name, username and a password of at least 6 characters.');if(p!==$('#a3').value)return alert('Passwords do not match.');
+ if(!crypto.subtle)return alert('Open this app over HTTPS (for example GitHub Pages) so passwords can be secured.');
+ meta={id:'cfg',store:st,cur:'₦',footer:'Thank you for shopping with us',rc:0};await save([['meta',meta],['users',await mkUser(n,p,'owner')]]);login()}
+function login(){auth(`<input id="a1" placeholder="Username"><input id="a2" type="password" placeholder="Password"><button class="b" onclick="doLogin()">Log in</button>`)}
+async function doLogin(){const n=$('#a1').value.trim().toLowerCase(),u=(await all('users')).find(x=>x.name.toLowerCase()===n);
+ if(!u||await hash($('#a2').value,new Uint8Array(u.salt))!==u.hash)return alert('Wrong username or password.');U=u;await log('login','');view='home';shell()}
+const logout=()=>{U=null;login()};
+const NAV=[['home','Dashboard',3],['pos','POS Checkout',3],['sales','Sales History',3],['prod','Products',2],['intake','Supplier Intake',2],['count','Stock Counter',2],['set','Settings & Backup',1]];
+const go=v=>{view=v;shell()};
+function shell(){$('#dl').innerHTML=DEPT.map(d=>`<option>${d}</option>`).join('');$('#app').innerHTML=`<header><b>🛒 ${esc(meta.store)}</b><span>${esc(U.name)} (${U.role}) <button onclick="logout()">Log out</button></span></header><nav>${NAV.filter(n=>lv()<=n[2]).map(n=>`<button class="${view==n[0]?'on':''}" onclick="go('${n[0]}')">${n[1]}</button>`).join('')}</nav><main id="m"></main>`;V[view]()}
+async function cam(cb){
+ if(!('BarcodeDetector' in window))return alert('Camera scanning is not supported in this browser. Type the barcode, or use a USB/Bluetooth scanner.');
+ const d=new BarcodeDetector(),v=document.createElement('video'),o=document.createElement('div');v.setAttribute('playsinline','');o.className='ov';o.innerHTML='<button>Stop camera</button>';o.prepend(v);document.body.append(o);
+ const stop=()=>{clearInterval(timer);stream&&stream.getTracks().forEach(t=>t.stop());o.remove()};o.querySelector('button').onclick=stop;
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});v.srcObject=stream;await v.play()}catch(e){stop();return alert('Camera blocked or unavailable: '+e.message)}
+ let last='',lt=0;timer=setInterval(async()=>{try{const r=await d.detect(v);if(r[0]){const c=r[0].rawValue,n=Date.now();if(c!==last||n-lt>1500){last=c;lt=n;navigator.vibrate&&navigator.vibrate(60);cb(c)}}}catch{}},300)}
+const sbox=ph=>`<div class="row"><input id="sb" placeholder="${ph}" onkeydown="if(event.key==='Enter'&&this.value.trim()){SC(this.value.trim());this.value=''}"><button class="b" onclick="cam(c=>SC(c))">📷 Scan</button></div>`;
+const V={};
+V.home=async()=>{const s=await all('sales'),t0=new Date().setHours(0,0,0,0),td=s.filter(x=>x.ts>=t0),low=P.filter(p=>p.stock<=p.reorder);
+ $('#m').innerHTML=`<div class="cards"><div class="c"><small>Today's sales</small><b>${N(td.reduce((a,x)=>a+x.total,0))}</b></div><div class="c"><small>Transactions today</small><b>${td.length}</b></div><div class="c"><small>Products</small><b>${P.length}</b></div><div class="c"><small>Stock value (at cost)</small><b>${N(P.reduce((a,p)=>a+p.stock*p.cost,0))}</b></div></div><h3>Low or out of stock (${low.length})</h3>${tbl(['Product','Stock','Reorder at'],low.map(p=>[esc(p.name),p.stock,p.reorder]))}`};
+let EP=null,q='';
+V.prod=()=>{const p=EP||{};$('#m').innerHTML=`<h3>${EP?'Edit':'Add'} product</h3><div class="card"><label>Barcode / SKU<input id="f_bc" value="${esc(p.bc)}"></label><button onclick="$('#f_bc').value='INT'+Date.now().toString().slice(-9)">Generate internal SKU</button>
+<label>Name<input id="f_n" value="${esc(p.name)}"></label><label>Department<input id="f_d" list="dl" value="${esc(p.dept)}"></label><label>Brand<input id="f_b" value="${esc(p.brand)}"></label><label>Size / variant<input id="f_s" value="${esc(p.size)}"></label>
+<label>Unit<select id="f_u">${UNITS.map(u=>`<option ${p.unit==u?'selected':''}>${u}</option>`).join('')}</select></label><label>Purchase price<input id="f_c" type="number" step="any" value="${p.cost??''}"></label><label>Selling price<input id="f_p" type="number" step="any" value="${p.price??''}"></label>
+<label>Reorder level<input id="f_r" type="number" value="${p.reorder??5}"></label><label>Expiry date (optional)<input id="f_e" type="date" value="${p.exp||''}"></label><p class="mut">Stock changes only through Supplier Intake, sales or approved stock counts.</p>
+<button class="b" onclick="saveP()">Save product</button>${EP?'<button onclick="EP=null;V.prod()">Cancel</button>':''}</div><input placeholder="Search products…" value="${esc(q)}" oninput="q=this.value;list()"><div id="pl"></div>`;list()};
+const list=()=>{const k=q.toLowerCase();$('#pl').innerHTML=tbl(['Name','Barcode','Dept','Price','Stock',''],P.filter(p=>!k||(p.name+p.bc+p.dept+p.brand).toLowerCase().includes(k)).map(p=>[esc(p.name+(p.size?' '+p.size:'')),esc(p.bc),esc(p.dept),N(p.price),p.stock+' '+p.unit,`<button onclick="EP=P.find(x=>x.id==='${p.id}');V.prod();scrollTo(0,0)">Edit</button>`]))};
+async function saveP(){const g=i=>$('#f_'+i).value.trim(),o={...(EP||{id:uid(),stock:0,created:Date.now()}),bc:g('bc'),name:g('n'),dept:g('d')||'Other',brand:g('b'),size:g('s'),unit:g('u'),cost:+g('c'),price:+g('p'),reorder:+g('r'),exp:g('e'),updated:Date.now()};
+ if(!o.bc||!o.name||g('p')==='')return alert('Barcode, name and selling price are required.');
+ if(P.some(x=>x.bc===o.bc&&x.id!==o.id))return alert('A product with this barcode already exists.');
+ if(EP&&(EP.price!==o.price||EP.cost!==o.cost)&&!confirm(`Change prices?\nSelling: ${N(EP.price)} → ${N(o.price)}\nPurchase: ${N(EP.cost)} → ${N(o.cost)}`))return;
+ await save([['products',o]]);await log(EP?'product edit':'product add',o.bc+' '+o.name);P=await all('products');EP=null;V.prod()}
+let D={lines:[]};
+V.intake=async()=>{const S=await all('suppliers'),dv=await all('deliveries');D.date=D.date||new Date().toISOString().slice(0,10);const bal=id=>dv.filter(d=>d.sup===id).reduce((a,d)=>a+d.total-d.paid,0);
+ $('#m').innerHTML=`<h3>Supplier Stock Intake</h3><div class="card"><label>Supplier<select onchange="D.sup=this.value"><option value="">— select —</option>${S.map(s=>`<option value="${s.id}" ${D.sup==s.id?'selected':''}>${esc(s.name)}${bal(s.id)>0?' (owes '+N(bal(s.id))+')':''}</option>`).join('')}</select></label><button onclick="newSup()">+ New supplier</button>
+<label>Invoice / delivery reference<input value="${esc(D.inv)}" oninput="D.inv=this.value"></label><label>Delivery date<input type="date" value="${D.date}" onchange="D.date=this.value"></label></div>${sbox('Scan or type barcode, then Enter')}<div id="dls"></div><button class="b" onclick="confirmD()">Confirm delivery & update stock</button> <button onclick="D={lines:[]};V.intake()">Clear</button>`;SC=addLine;dr()};
+async function newSup(){const n=prompt('Supplier name:');if(!n)return;const s={id:uid(),name:n.trim(),phone:prompt('Phone (optional):')||''};await save([['suppliers',s]]);D.sup=s.id;V.intake()}
+function addLine(c){const l=D.lines.find(x=>x.bc===c);if(l){l.q++;return dr()}const p=byBC(c);D.lines.push({bc:c,pid:p?.id,name:p?.name||'',dept:p?.dept||'',unit:p?.unit||'pcs',cost:p?.cost||0,price:p?.price||0,q:1,per:1,isNew:!p});dr()}
+function dr(){$('#dls').innerHTML=D.lines.map((l,i)=>`<div class="card"><b>${esc(l.bc)}</b> ${l.isNew?'<span class="tag">NEW PRODUCT</span>':''}<input placeholder="Product name" value="${esc(l.name)}" ${l.isNew?'':'disabled'} oninput="D.lines[${i}].name=this.value">${l.isNew?`<input placeholder="Department" list="dl" value="${esc(l.dept)}" oninput="D.lines[${i}].dept=this.value">`:''}
+<div class="row"><label>Quantity<input type="number" value="${l.q}" oninput="D.lines[${i}].q=+this.value"></label><label>Units per pack<input type="number" value="${l.per}" oninput="D.lines[${i}].per=+this.value"></label></div>
+<div class="row"><label>Cost per unit<input type="number" step="any" value="${l.cost}" oninput="D.lines[${i}].cost=+this.value"></label><label>Selling price per unit<input type="number" step="any" value="${l.price}" oninput="D.lines[${i}].price=+this.value"></label></div><button onclick="D.lines.splice(${i},1);dr()">Remove</button></div>`).join('')||'<p class="mut">Scan a product to start. Scanning the same barcode again adds to its quantity.</p>'}
+async function confirmD(){if(D.busy)return;if(!D.sup||!D.lines.length)return alert('Select a supplier and scan at least one product.');
+ for(const l of D.lines)if(!(l.q>0)||!(l.per>0)||!l.name||!(l.price>0)||!(l.cost>=0))return alert('Check every line: name, quantity, units per pack and prices must be valid.');
+ const ch=D.lines.filter(l=>!l.isNew).map(l=>{const p=P.find(x=>x.id===l.pid);return p.cost!==l.cost||p.price!==l.price?`${p.name}: cost ${N(p.cost)}→${N(l.cost)}, sell ${N(p.price)}→${N(l.price)}`:''}).filter(Boolean);
+ if(ch.length&&!confirm('These existing prices will change:\n\n'+ch.join('\n')+'\n\nContinue?'))return;
+ const paid=+prompt('Amount paid to supplier now (0 if unpaid):','0');if(isNaN(paid)||paid<0)return alert('Invalid amount.');
+ D.busy=1;const now=Date.now(),ops=[],id=uid();let total=0;
+ for(const l of D.lines){const u=l.q*l.per;total+=u*l.cost;const p=l.isNew?{id:uid(),bc:l.bc,name:l.name,dept:l.dept||'Other',brand:'',size:'',unit:l.unit,reorder:5,exp:'',stock:0,created:now}:{...P.find(x=>x.id===l.pid)},prev=p.stock;p.stock+=u;p.cost=l.cost;p.price=l.price;p.updated=now;l.u=u;
+  ops.push(['products',p],['moves',{id:uid(),ts:now,pid:p.id,name:p.name,type:'delivery',qty:u,prev,next:p.stock,user:U.name,ref:D.inv||id}])}
+ ops.push(['deliveries',{id,ts:now,date:D.date,sup:D.sup,inv:D.inv,total,paid,lines:D.lines.map(l=>({bc:l.bc,name:l.name,units:l.u,cost:l.cost}))}]);
+ try{await save(ops);await log('delivery',(D.inv||id)+' '+total);P=await all('products');D={lines:[]};alert('Delivery confirmed. Stock updated.');V.intake()}catch(e){D.busy=0;alert('Failed. Nothing was saved: '+e)}}
+let C=null,PEND=[];
+const scope=()=>P.filter(p=>!C.dept||p.dept===C.dept);
+V.count=async()=>{const cs=await all('counts');if(!C)C=cs.find(x=>x.status==='draft')||{id:uid(),status:'draft',rows:{},hist:[],dept:''};PEND=cs.filter(x=>x.status==='review');
+ $('#m').innerHTML=`<h3>Smart Stock Counter</h3><p class="mut">Counting only. Stock changes only after a manager approves.</p><label>Department<select onchange="C.dept=this.value"><option value="">All departments</option>${[...new Set(P.map(p=>p.dept))].map(d=>`<option ${C.dept==d?'selected':''}>${esc(d)}</option>`).join('')}</select></label>${sbox('Scan barcode (+1 per scan)')}<div id="cr"></div><div class="row"><button onclick="undoC()">Undo last</button><button onclick="saveC()">Save, resume later</button></div><button class="b" onclick="finishC()">Finish & send for review</button><h3>Waiting for approval</h3>${PEND.map(c=>`<div class="card"><b>${new Date(c.ts).toLocaleString()}</b> by ${esc(c.user)}${tbl(['Product','System','Counted','Diff'],c.lines.filter(l=>l.phys!==l.sys).map(l=>[esc(l.name),l.sys,l.phys,l.phys-l.sys]))}<button class="b" onclick="appr('${c.id}')">Approve adjustments</button> <button onclick="rej('${c.id}')">Reject</button></div>`).join('')||'<p class="mut">None.</p>'}`;SC=scanC;cr()};
+function scanC(c){const p=byBC(c);if(!p)return alert('Unknown barcode '+c+'. Register it in Products first.');cnt(p.id)}
+function cnt(id){C.rows[id]=(C.rows[id]||0)+1;C.hist.push(id);cr()}
+function undoC(){const id=C.hist.pop();if(id){C.rows[id]=Math.max(0,C.rows[id]-1);cr()}}
+function cr(){$('#cr').innerHTML=`<input list="pn" placeholder="Add product by name" onchange="const p=byBC(this.value.split(' | ').pop());this.value='';p?cnt(p.id):alert('Pick a product from the list.')"><datalist id="pn">${P.map(p=>`<option value="${esc(p.name)} | ${esc(p.bc)}">`).join('')}</datalist>`+tbl(['Product','Counted'],Object.entries(C.rows).map(([id,n])=>[esc(P.find(p=>p.id===id)?.name),`<input type="number" value="${n}" style="width:90px" onchange="C.rows['${id}']=+this.value">`]))}
+const saveC=async()=>{await save([['counts',C]]);alert('Saved. You can resume this count later.')};
+async function finishC(){if(!confirm('Finish count? Products in scope that were not counted are recorded as 0.'))return;const ids=new Set([...scope().map(p=>p.id),...Object.keys(C.rows)]);
+ C.lines=[...ids].map(id=>{const p=P.find(x=>x.id===id);return{pid:id,name:p.name,sys:p.stock,phys:C.rows[id]||0}});C.status='review';C.ts=Date.now();C.user=U.name;await save([['counts',C]]);await log('stocktake submitted',C.id);C=null;V.count()}
+async function appr(id){const c=PEND.find(x=>x.id===id),why=prompt('Reason for stock adjustment:','Stocktake');if(!why)return;const ps=await all('products'),now=Date.now(),ops=[];
+ c.lines.filter(l=>l.phys!==l.sys).forEach(l=>{const p=ps.find(x=>x.id===l.pid);if(!p)return;const n={...p,stock:Math.max(0,p.stock+l.phys-l.sys),updated:now};ops.push(['products',n],['moves',{id:uid(),ts:now,pid:p.id,name:p.name,type:'stocktake adjustment',qty:n.stock-p.stock,prev:p.stock,next:n.stock,user:U.name,ref:why}])});
+ c.status='approved';c.by=U.name;ops.push(['counts',c]);await save(ops);await log('stock adjustment approved',c.id+' '+why);P=await all('products');V.count()}
+async function rej(id){const c=PEND.find(x=>x.id===id);c.status='rejected';await save([['counts',c]]);await log('stocktake rejected',id);V.count()}
+let K=[],busy=0,say=0,DC=0,PM='Cash';
+V.pos=()=>{SC=posIn;$('#m').innerHTML=`<h3>POS Checkout</h3>${sbox('Scan barcode or type product name')}<div id="res"></div><div id="cart"></div>`;kr()};
+function posIn(t){const p=byBC(t);if(p)return addK(p);const k=t.toLowerCase(),r=P.filter(x=>x.name.toLowerCase().includes(k)).slice(0,8);$('#res').innerHTML=r.length?r.map(x=>`<button onclick="addK(P.find(p=>p.id==='${x.id}'));$('#res').innerHTML=''">${esc(x.name)} — ${N(x.price)}</button>`).join(' '):'<p class="mut">No match. Nothing was added.</p>'}
+function addK(p){let n=1;if(p.unit==='kg'){n=+prompt('Weight in kg for '+p.name,'1');if(!(n>0))return}
+ const l=K.find(x=>x.pid===p.id),have=(l?l.q:0)+n;if(have>p.stock)return alert(`Only ${p.stock} ${p.unit} of ${p.name} in stock.`);
+ l?l.q=have:K.push({pid:p.id,name:p.name,price:p.price,q:n,unit:p.unit});if(say&&window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(`${p.name}, ${p.price}`));kr()}
+function qk(i,d){const l=K[i],p=P.find(x=>x.id===l.pid);if(l.q+d<=0)K.splice(i,1);else if(l.q+d>p.stock)return alert('Not enough stock.');else l.q+=d;kr()}
+function kr(){const sub=K.reduce((a,l)=>a+l.q*l.price,0);$('#cart').innerHTML=`<label><input type="checkbox" style="width:auto" ${say?'checked':''} onchange="say=this.checked"> Speak name and price when scanned</label>`+(K.map((l,i)=>`<div class="card row"><span style="flex:3">${esc(l.name)}<br>${N(l.price)} × ${l.q} ${l.unit}</span><button onclick="qk(${i},-1)">−</button><button onclick="qk(${i},1)">+</button><button onclick="K.splice(${i},1);kr()">✕</button></div>`).join('')||'<p class="mut">Cart is empty.</p>')+`<h2>Total ${N(sub-Math.min(DC,sub))}</h2>`+(lv()<=2?`<label>Discount<input type="number" value="${DC}" onchange="DC=+this.value;kr()"></label>`:'')+`<label>Payment<select onchange="PM=this.value">${['Cash','Bank transfer','POS/Card'].map(m=>`<option ${PM==m?'selected':''}>${m}</option>`).join('')}</select></label><button class="b" onclick="pay()">Complete sale</button>`}
+async function pay(){if(busy||!K.length)return;busy=1;const keep=meta.rc;try{const ps=await all('products'),now=Date.now(),ops=[],lines=[];meta.rc++;const no='R'+new Date().toISOString().slice(2,10).replace(/-/g,'')+'-'+String(meta.rc).padStart(4,'0');
+ for(const l of K){const p=ps.find(x=>x.id===l.pid);if(!p||p.stock<l.q)throw Error('Not enough stock for '+l.name);const n={...p,stock:+(p.stock-l.q).toFixed(3),updated:now};ops.push(['products',n],['moves',{id:uid(),ts:now,pid:p.id,name:p.name,type:'sale',qty:-l.q,prev:p.stock,next:n.stock,user:U.name,ref:no}]);lines.push({...l,cost:p.cost})}
+ const sub=K.reduce((a,l)=>a+l.q*l.price,0),disc=Math.min(Math.max(DC,0),sub),s={id:uid(),no,ts:now,user:U.name,lines,sub,disc,total:sub-disc,method:PM};
+ ops.push(['sales',s],['meta',meta]);await save(ops);P=await all('products');K=[];DC=0;busy=0;log('sale',no);$('#m').innerHTML=rc(s)}catch(e){meta.rc=keep;busy=0;alert('Sale NOT completed: '+e.message)}}
+const rc=s=>`<div class="card" style="max-width:340px;margin:auto"><h3 style="text-align:center">${esc(meta.store)}</h3><p>Receipt ${s.no}<br>${new Date(s.ts).toLocaleString()}<br>Cashier: ${esc(s.user)}</p>${tbl(['Item','Qty','Amount'],s.lines.map(l=>[esc(l.name),l.q,N(l.q*l.price)]))}<p>Subtotal ${N(s.sub)}<br>Discount ${N(s.disc)}<br><b>Total ${N(s.total)}</b><br>Paid by ${esc(s.method)}</p><p style="text-align:center">${esc(meta.footer)}</p></div><button class="b np" onclick="window.print()">Print / save as PDF</button> <button class="np" onclick="go('pos')">Done</button>`;
+let SL=[];
+V.sales=async()=>{SL=(await all('sales')).filter(x=>lv()<3||x.user===U.name).sort((a,b)=>b.ts-a.ts);$('#m').innerHTML=`<h3>Sales History</h3><button onclick="csv('sales','sales',['no','ts','user','sub','disc','total','method'])">Export CSV</button>${tbl(['Receipt','Date','Cashier','Total',''],SL.slice(0,100).map(s=>[s.no,new Date(s.ts).toLocaleString(),esc(s.user),N(s.total),`<button onclick="$('#m').innerHTML=rc(SL.find(x=>x.id==='${s.id}'))">View</button>`]))}`};
+const dl=(n,t,m)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()};
+const csv=async(n,s,cols)=>dl(n+'.csv','\ufeff'+[cols.join(','),...(await all(s)).map(o=>cols.map(c=>`"${String(c==='ts'?new Date(o.ts).toISOString():o[c]??'').replace(/"/g,'""')}"`).join(','))].join('\n'),'text/csv');
+V.set=()=>{$('#m').innerHTML=`<h3>Store settings</h3><div class="card"><label>Store name<input id="s1" value="${esc(meta.store)}"></label><label>Currency symbol<input id="s2" value="${esc(meta.cur)}"></label><label>Receipt footer<input id="s3" value="${esc(meta.footer)}"></label><button class="b" onclick="svS()">Save settings</button></div>
+<h3>Add staff</h3><div class="card"><input id="u1" placeholder="Username"><input id="u2" type="password" placeholder="Password (min 6)"><select id="u3"><option value="cashier">Cashier</option><option value="manager">Manager</option></select><button class="b" onclick="addU()">Create staff account</button></div>
+<h3>Backup and export</h3><div class="card"><button class="b" onclick="bk()">Download full backup (JSON)</button><label>Restore from backup (replaces ALL data on this device)<input type="file" accept=".json" onchange="imp(this.files[0])"></label><button onclick="csv('products','products',['bc','name','dept','brand','size','unit','cost','price','stock','reorder'])">Products CSV</button> <button onclick="csv('stock-movements','moves',['ts','name','type','qty','prev','next','user','ref'])">Stock movements CSV</button> <button onclick="csv('sales','sales',['no','ts','user','sub','disc','total','method'])">Sales CSV</button>
+<p class="mut">Data is stored only on this device. Nothing is backed up to the cloud and devices do not sync. Download backups regularly. Local passwords protect against casual access, not against someone with full control of the device.</p></div>`};
+async function svS(){meta={...meta,store:$('#s1').value.trim()||meta.store,cur:$('#s2').value.trim()||'₦',footer:$('#s3').value};await save([['meta',meta]]);await log('settings','');shell()}
+async function addU(){const n=$('#u1').value.trim(),p=$('#u2').value;if(!n||p.length<6)return alert('Enter a username and a password of at least 6 characters.');if((await all('users')).some(x=>x.name.toLowerCase()===n.toLowerCase()))return alert('Username already exists.');
+ await save([['users',await mkUser(n,p,$('#u3').value)]]);await log('staff created',n);alert('Staff account created.');V.set()}
+async function bk(){const o={sip:1,at:Date.now()};for(const s of STORES)o[s]=await all(s);dl('sip-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(o),'application/json');log('backup','')}
+async function imp(f){if(!f)return;let o;try{o=JSON.parse(await f.text())}catch{return alert('Not a valid backup file.')}
+ if(o.sip!==1||!STORES.every(s=>Array.isArray(o[s]))||!o.users.length||!o.meta.length)return alert('This is not a valid Supermarket Inventory Pro backup.');
+ if(!confirm('RESTORE REPLACES all current data on this device with the backup. Continue?'))return;
+ await new Promise((ok,no)=>{const t=db.transaction(STORES,'readwrite');STORES.forEach(s=>{const st=t.objectStore(s);st.clear();o[s].forEach(r=>st.put(r))});t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});location.reload()}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+boot();
+</script></body></html>
