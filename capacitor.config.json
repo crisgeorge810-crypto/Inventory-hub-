@@ -1,0 +1,6 @@
+{
+  "appId": "com.crismoredefoma.supermarketinventorypro",
+  "appName": "Supermarket Inventory Pro",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
