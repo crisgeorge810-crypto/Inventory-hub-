@@ -30,6 +30,9 @@ jobs:
           cp -a extracted/Supermarket_Inventory_Pro/. .
           rm -rf extracted
 
+          # The APK workflow will be added separately.
+          rm -f .github/workflows/build-android-apk.yml
+
       - name: Commit extracted application
         run: |
           git config user.name "github-actions[bot]"
